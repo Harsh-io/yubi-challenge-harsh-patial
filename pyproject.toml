@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "voice-guard"
+version = "0.1.0"
+description = "Safety and invariant verification system for AI voice agents conducting loan recovery calls in India."
+readme = "README.md"
+requires-python = "==3.12.*"
+dependencies = [
+    "fastapi==0.115.8",
+    "httpx==0.28.1",
+    "pydantic==2.10.6",
+    "pydantic-settings==2.7.1",
+    "pyyaml==6.0.2",
+    "tzdata==2025.1",
+    "uvicorn==0.34.0",
+]
+
+[project.scripts]
+voice-guard = "voice_guard.cli:main"
+
+[dependency-groups]
+dev = [
+    "hypothesis==6.125.3",
+    "mypy==1.15.0",
+    "pytest==8.3.4",
+    "pytest-asyncio==0.25.3",
+    "ruff==0.9.6",
+    "types-pyyaml==6.0.12.20241230",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/voice_guard"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_configs = true
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
