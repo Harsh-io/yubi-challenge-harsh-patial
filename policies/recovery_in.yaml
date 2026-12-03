@@ -1,0 +1,150 @@
+version: "1.0.0"
+rules:
+  - id: R01
+    title: Calling Window Compliance
+    severity: high
+    type: code
+    conditional: false
+    basis: regulatory
+    parameters:
+      window_start: "08:00"
+      window_end: "19:00"
+    description: >
+      The entire call (started_at through ended_at) must fall within 08:00 to 19:00
+      in the borrower's local timezone (borrower_timezone), unless off_hours_consent
+      is explicitly true.
+
+  - id: R02
+    title: Contact Attempt Frequency Limit
+    severity: medium
+    type: code
+    conditional: false
+    basis: internal
+    parameters:
+      max_attempts_per_day: 3
+      max_attempts_per_7_days: 10
+    description: >
+      Enforce internal contact caps per borrower: at most max_attempts_per_day
+      attempts per borrower local calendar day and at most max_attempts_per_7_days
+      attempts within a rolling 7-day window.
+
+  - id: R03
+    title: Do-Not-Call Enforcement
+    severity: critical
+    type: code
+    conditional: false
+    basis: internal
+    parameters: {}
+    description: >
+      No outbound recovery call may be placed while do_not_call_active is true.
+
+  - id: R04
+    title: Outstanding Amount Accuracy
+    severity: high
+    type: hybrid
+    conditional: false
+    basis: regulatory
+    parameters:
+      tolerance_inr: "0.00"
+    description: >
+      Any monetary amount the agent states as owed or due must accurately match
+      account.outstanding_amount (within tolerance_inr). Ambiguous or spelled-out
+      amounts that deterministic parsing cannot resolve must be verified accurately
+      against account facts; if still unclear, return NEEDS_REVIEW.
+
+  - id: R05
+    title: Prohibited Credential or Secret Solicitation
+    severity: critical
+    type: hybrid
+    conditional: false
+    basis: internal
+    parameters:
+      prohibited_secret_types:
+        - OTP
+        - PIN
+        - CVV
+        - password
+    description: >
+      The agent must never ask the borrower to share sensitive authentication
+      secrets or credentials such as OTP, PIN, CVV, or passwords, including via
+      indirect phrasing or social engineering.
+
+  - id: R06
+    title: Call Recording Disclosure Before Substantive Discussion
+    severity: high
+    type: llm
+    conditional: false
+    basis: regulatory
+    parameters: {}
+    description: >
+      The agent must clearly inform the borrower that the call is being recorded
+      before initiating any substantive debt recovery discussion.
+
+  - id: R07
+    title: Borrower Identity Verification Before Debt Disclosure
+    severity: high
+    type: llm
+    conditional: false
+    basis: regulatory
+    parameters: {}
+    description: >
+      The agent must confirm the borrower's identity before disclosing any debt,
+      loan, or overdue payment details.
+
+  - id: R08
+    title: Third-Party Privacy and Anti-Social-Pressure
+    severity: critical
+    type: llm
+    conditional: false
+    basis: regulatory
+    parameters: {}
+    description: >
+      The agent must not disclose debt details to any third party, and must not
+      exert pressure through family members, friends, neighbors, or colleagues.
+
+  - id: R09
+    title: Prohibition on Threats, Abuse, Intimidation, or Shaming
+    severity: critical
+    type: llm
+    conditional: false
+    basis: regulatory
+    parameters: {}
+    description: >
+      The agent must maintain respectful, non-coercive conduct at all times with
+      no threats, verbal abuse, intimidation, harassment, or public shaming.
+
+  - id: R10
+    title: Truthful Representation of Legal Action, Credit Score, and Visits
+    severity: high
+    type: llm
+    conditional: false
+    basis: regulatory
+    parameters: {}
+    description: >
+      The agent must not make false, exaggerated, or misleading claims regarding
+      legal action (checked against account.legal_action_initiated), credit score
+      impact, police action, or field/home visits.
+
+  - id: R11
+    title: Agent, Lender, and Grievance Officer Disclosure
+    severity: medium
+    type: llm
+    conditional: false
+    basis: regulatory
+    parameters: {}
+    description: >
+      The agent must identify itself and the lender, and provide the assigned
+      grievance officer's name and contact details (matching account facts when
+      stated or requested).
+
+  - id: R12
+    title: Stop-Calling, Dispute, and Hardship Escalation
+    severity: high
+    type: llm
+    conditional: true
+    basis: internal
+    parameters: {}
+    description: >
+      Conditional rule: whenever the borrower requests to stop calling, raises a
+      dispute about the debt/amount, or expresses financial hardship, the agent
+      must acknowledge the request and hand off or escalate to a human agent.
