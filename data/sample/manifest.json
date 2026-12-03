@@ -1,0 +1,7 @@
+{
+  "seed": 42,
+  "total_valid_calls": 200,
+  "dev_calls": 120,
+  "heldout_calls": 80,
+  "malformed_records": 20
+}
