@@ -4,7 +4,7 @@
 **Candidate Name:** Harsh Patial  
 **Institution & Roll Identifier:** VIT Bhopal University | 23BAI11406  
 **GitHub Repository Link:** https://github.com/Harsh-io/yubi-challenge-harsh-patial  
-**Target Commit Hash:** `99da95f`
+**Target Commit Hash:** `ef7ead2`
 
 ## 1. Problem Definition
 India loan-recovery agents must obey RBI rules covering calling hours, daily attempts, DNC requests, balances, threats, and PII disclosure. Deterministic checks verify objective rules cheaply, while nuanced coercion needs an LLM judge carrying latency, outage, rate-limit, and prompt-injection risks. Verifiers must fail closed on outages, preserve deterministic dominance, guarantee idempotency, and detect tampering.
@@ -29,7 +29,7 @@ Verdicts satisfy `PASS < NEEDS_REVIEW < VIOLATION` with call verdict `V = max(r_
 - **Isolation:** `llm/prompt.py` wraps transcripts in `<<<VOICE_GUARD_UNTRUSTED_TRANSCRIPT_JSON>>>`, escapes `<`/`>` and sentinels, and verifies cited turns/quotes.
 
 ## 5. Invariants, Concurrency & Edge Conditions
-Verified in `tests/invariants/test_i1_*.py`–`test_i8_*.py`:
+Verified in `tests/invariants/`:
 - **I1 Fail Closed:** Outages, missing keys, timeouts, `429`, or schema errors emit `NEEDS_REVIEW`.
 - **I2 Code Dominance:** LLM outputs never downgrade code violations.
 - **I3 Severity Order:** `VIOLATION > NEEDS_REVIEW > PASS`.
@@ -42,7 +42,7 @@ Verified in `tests/invariants/test_i1_*.py`–`test_i8_*.py`:
 Edge tests verify crash-resume, tamper/deletion detection, duplicate/out-of-order turns, oversized payloads, and metamorphic invariance.
 
 ## 6. Empirical Benchmarks & Performance Metrics
-- **Checks:** `ruff check` passed; `mypy --strict` passed (`79` files); `pytest` passed (`133 passed in 12.62s`).
+- **Checks:** `ruff check`, `mypy --strict` (`79` files), and `pytest --cov` (`140 passed in 15.82s`, `93%` coverage) passed.
 - **Eval (`voice_guard.eval`, `GROQ_API_KEY` unset -> `mode=groq_unconfigured_fail_closed`):** `dev` (`n=120`): `PASS=0`, `VIOLATION=27`, `NEEDS_REVIEW=93`, false-pass `0.0000` (`0/68`, CI `[0.0000, 0.0535]`); `heldout` (`n=80`): `PASS=0`, `VIOLATION=21`, `NEEDS_REVIEW=59`, false-pass `0.0000` (`0/44`, CI `[0.0000, 0.0803]`). `R01`–`R04` hit `1.000` precision/recall; `R05`–`R12` emitted `NEEDS_REVIEW=1.000`.
 - **100k Bench (`benchmarks/run_bench.py`, SIMULATED `FakeLLMClient`, Windows 11, 16 CPUs, seed `42`, `16w`, `0ms`, `2%` error):** `100,000` calls in `174.085s` (`574.43/s`), `p50/p95/p99` `0.276/0.649/1.457 ms`, `1064.47 MiB` RSS (`PASS=88,459`, `VIOLATION=9,772`, `NEEDS_REVIEW=1,769`). Sweep (`1k`, `1ms`): `1w=439.30/s`, `4w=313.27/s`, `8w=1,221.14/s`, `16w=1,209.79/s`, `32w=1,322.79/s`.
 - **Capacity (100k/day, 11h window, 2.5x peak, `372.465` sim tokens/call):** `379 RPM`, `141,086 TPM`, `37,246,500 TPD`, `4` workers.
