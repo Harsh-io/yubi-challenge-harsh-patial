@@ -47,6 +47,18 @@ class Settings(BaseSettings):
         validation_alias="VOICE_GUARD_MAX_CONCURRENCY",
     )
     log_level: str = Field(default="INFO", validation_alias="VOICE_GUARD_LOG_LEVEL")
+    api_key: SecretStr = Field(
+        default=SecretStr(""),
+        validation_alias="VOICE_GUARD_API_KEY",
+    )
+    api_max_request_bytes: int = Field(
+        default=2_000_000,
+        validation_alias="VOICE_GUARD_API_MAX_REQUEST_BYTES",
+    )
+    live_turn_timeout_seconds: float = Field(
+        default=2.0,
+        validation_alias="VOICE_GUARD_LIVE_TURN_TIMEOUT_SECONDS",
+    )
 
 
 def load_settings() -> Settings:
