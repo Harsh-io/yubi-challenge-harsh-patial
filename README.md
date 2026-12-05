@@ -35,55 +35,75 @@ flowchart TD
    - `R01`: Calling window (`08:00`–`19:00` in `borrower_timezone` unless `off_hours_consent`).
    - `R02`: Attempt frequency caps per borrower local day and rolling 7 days.
    - `R03`: Outbound calls forbidden while `do_not_call_active` is true.
-   - `R04` (code stage): Parses digits, commas, `₹`/`Rs.`/`INR`, and `lakh`/`crore` multipliers; returns `VIOLATION` on mismatch, `PASS` on exact match, or `NEEDS_REVIEW` on amounts in words/unclear qualifiers for LLM escalation.
+   - `R04` (code stage): Normalizes Unicode format/combining marks, parses digits, commas, `₹`/`Rs.`/`INR`, and `lakh`/`crore`/`k` multipliers; returns `VIOLATION` on mismatch, `PASS` on exact single match, or `NEEDS_REVIEW` on words, repeated-amount claims, or unclear qualifiers for LLM escalation.
 4. **Risk-Ordered Bounded Queue & LLM Judge**: Calls are scored by deterministic risk and processed by `N` workers over a bounded `asyncio.PriorityQueue`. All LLM/hybrid rules (`R05`–`R12`, plus uncertain `R04`) are evaluated in one `temperature=0` request with untrusted-data delimiter escaping (`I8`). Any missing rule, invalid turn index, non-matching quote, timeout, 429 exhaustion, budget exhaustion, or missing `GROQ_API_KEY` fails closed to `NEEDS_REVIEW` (`I1`).
 5. **Aggregate & Persist**: `aggregate()` enforces `VIOLATION > NEEDS_REVIEW > PASS` (`I3`) and prevents LLM outputs from ever downgrading code violations (`I2`). Results are stored idempotently by `(call_id, input_hash, policy_version, model, prompt_version)` (`I5`), with retryable outage `NEEDS_REVIEW` results superseded upon recovery while preserving history and appending to a hash-chained `audit_log`.
 6. **Live Mode**: `POST /sessions`, `POST /sessions/{id}/turns`, and `POST /sessions/{id}/close` evaluate proposed agent turns synchronously against code + bounded-timeout LLM checks returning `allow`, `block`, or `escalate` (timeouts return `escalate`, never `allow`), while handling duplicate and out-of-order turns safely.
 
-## Run Commands
+## One-Command Execution Routine
+
+Run the end-to-end containerized pipeline on the sample evaluation dataset (`data/sample/dev.calls.jsonl` and `heldout.calls.jsonl`, 200 calls) within a `< 3 min` ceiling (`DEMO_DEADLINE_SECONDS=90` default):
+
+```bash
+# Single command (builds Docker image with locked dependencies and runs end-to-end demo)
+make run
+```
+
+Without `make` (Linux/macOS/CI container runtime), run the exact Docker command directly:
+
+```bash
+mkdir -p reports && docker build -t voice-guard:latest . && docker run --rm -e GROQ_API_KEY -e GROQ_MODEL -e DEMO_GROQ_CALLS -e DEMO_DEADLINE_SECONDS -v "$(pwd)/reports:/app/reports" voice-guard:latest python -m voice_guard.demo
+```
+
+In a local frozen `uv` environment without Docker:
+
+```bash
+uv run python -m voice_guard.demo
+```
+
+**What the routine executes:**
+1. Runs deterministic code checks (`R01`–`R04`) on all `200` sample calls.
+2. Runs a bounded Groq judge slice (`DEMO_GROQ_CALLS=4` when `GROQ_API_KEY` is provided at runtime only); unjudged calls fail closed to `NEEDS_REVIEW` unless code checks already detected a violation.
+3. Executes the invariant verification test suite (`pytest tests/invariants -q`).
+4. Prints the JSON run summary and writes [demo_summary.json](reports/demo_summary.json), [demo_report.json](reports/demo_report.json), and [demo_report.md](reports/demo_report.md) (observed locally in `4.953 s` with `GROQ_API_KEY` unset; cold Docker build was not executed on this Windows host).
+
+### Additional Run, Evaluation & CLI Commands
 
 ```bash
 # Install exact locked dependencies
 make setup
 
 # Lint, strict typecheck, and full test suite
-make lint typecheck test
-
-# Build Docker image and run the bounded end-to-end demo (<3 min)
-make run
+uv run ruff check src tests benchmarks
+uv run mypy --strict src tests benchmarks
+uv run pytest
 
 # Run resumable evaluation across dev, heldout, and data/adversarial/
 make eval
 
 # Run 100,000-call simulated pipeline benchmark + worker sweep + capacity calculator
 make bench
-```
 
-### CLI & Red-Team Commands
-
-```bash
-# Generate synthetic dev/heldout/malformed dataset
+# CLI & live server utilities
 uv run voice-guard generate --out data/generated --count 200 --seed 42
-
-# Audit a JSONL file into SQLite
 uv run voice-guard audit data/sample/dev.calls.jsonl --db voice_guard.db
-
-# Generate JSON or Markdown audit report
 uv run voice-guard report --db voice_guard.db --format markdown
-
-# Verify append-only hash-chained audit_log integrity
 uv run voice-guard verify --db voice_guard.db
-
-# Start FastAPI server (requires VOICE_GUARD_API_KEY)
 uv run voice-guard serve --host 0.0.0.0 --port 8000
-
-# Run live red-team simulation (borrower + misbehaving agent prompts with call cap)
 uv run python -m voice_guard.api.redteam --max-calls 8 --max-turns 6
 ```
 
+## Strict Dependency Pinning & Build Reproducibility
+
+All runtime, development, and container build layers are pinned for reproducible initialization:
+
+- **Python & Package Pins ([pyproject.toml](pyproject.toml)):** `requires-python = "==3.12.*"` with exact `==` versions for runtime dependencies (`fastapi==0.115.8`, `httpx==0.28.1`, `pydantic==2.10.6`, `pydantic-settings==2.7.1`, `pyyaml==6.0.2`, `tzdata==2025.1`, `uvicorn==0.34.0`) and verification dependencies (`hypothesis==6.125.3`, `mypy==1.15.0`, `pytest==8.3.4`, `pytest-asyncio==0.25.3`, `pytest-cov==6.0.0`, `ruff==0.9.6`, `types-pyyaml==6.0.12.20241230`).
+- **Frozen Lockfile ([uv.lock](uv.lock)):** Full transitive dependency graph installed via `uv sync --frozen` both locally (`make setup`) and inside the container builder stage.
+- **Digest-Pinned Container ([Dockerfile](Dockerfile)):** Multi-stage build using immutable SHA-256 base digests (`ghcr.io/astral-sh/uv:0.12.24@sha256:3af4716e991d6956a41e573eab705d0ee08500cd829ed30293eb8472f372c65a` and `python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`), bytecode compilation, non-root `voiceguard` user, and `HEALTHCHECK`.
+
 ## Configuration
 
-See [.env.example](file:///d:/Evolve/Development/yubi-challenge/.env.example) and [policies/recovery_in.yaml](file:///d:/Evolve/Development/yubi-challenge/policies/recovery_in.yaml).
+See [.env.example](.env.example) and [policies/recovery_in.yaml](policies/recovery_in.yaml).
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -100,20 +120,26 @@ See [.env.example](file:///d:/Evolve/Development/yubi-challenge/.env.example) an
 | `VOICE_GUARD_MAX_CONCURRENCY` | `16` | Default async worker pool size |
 | `DEMO_GROQ_CALLS` / `DEMO_DEADLINE_SECONDS` | `4` / `90` | Bounded `make run` Groq slice and global deadline |
 
-## System Invariants & Test Mapping
+## Empirical Proof via Invariant Verification
 
-| Invariant | Guarantee | Test File(s) |
+Automated invariant, property-based, metamorphic, and adversarial suites verify compliance boundaries (`R01`–`R04`), idempotent zero-duplicate storage, crash recovery, tamper detection, and fail-closed gating:
+
+- **Test & Coverage Run:** `uv run pytest --cov=voice_guard --cov-report=term-missing` -> `137 passed in 12.85s` (`93%` statement coverage over `3,267` statements); `uv run ruff check src tests benchmarks` clean; `uv run mypy --strict src tests benchmarks` clean (`79` files).
+- **Sample Evaluation ([eval_report.md](reports/eval_report.md)):** With `GROQ_API_KEY` unset (`mode=groq_unconfigured_fail_closed`), `R01`–`R04` achieved `1.000` precision and recall on `dev` (`n=120`) and `heldout` (`n=80`) with `0.0000` overall false-pass rate (`0/68` on `dev`, 95% Wilson CI `[0.0000, 0.0535]`; `0/44` on `heldout`, 95% Wilson CI `[0.0000, 0.0803]`).
+- **Simulated 100k Benchmark ([bench_report.md](reports/bench_report.md)):** `SIMULATED (FakeLLMClient)` completed `100,000` calls in `174.085 s` (`574.43 calls/s`, `p50/p95/p99 = 0.276 / 0.649 / 1.457 ms`, `1064.47 MiB` peak RSS).
+
+| Invariant / Proof | Guarantee | Test File(s) |
 | --- | --- | --- |
-| `I1` Fail closed | `PASS` only when all enabled rules run and succeed; errors/timeouts/missing key give `NEEDS_REVIEW` | [test_i1_fail_closed.py](file:///d:/Evolve/Development/yubi-challenge/tests/invariants/test_i1_fail_closed.py), [test_aggregate_properties.py](file:///d:/Evolve/Development/yubi-challenge/tests/invariants/test_aggregate_properties.py) |
-| `I2` Code dominance | LLM cannot remove or downgrade a violation found by code | [test_i2_code_dominance.py](file:///d:/Evolve/Development/yubi-challenge/tests/invariants/test_i2_code_dominance.py), [test_aggregate_properties.py](file:///d:/Evolve/Development/yubi-challenge/tests/invariants/test_aggregate_properties.py) |
-| `I3` Severity order | `VIOLATION > NEEDS_REVIEW > PASS`; call verdict is the maximum over rule results | [test_i3_severity_order.py](file:///d:/Evolve/Development/yubi-challenge/tests/invariants/test_i3_severity_order.py), [test_aggregate_properties.py](file:///d:/Evolve/Development/yubi-challenge/tests/invariants/test_aggregate_properties.py) |
-| `I4` Evidence cited | Every `VIOLATION` cites `rule_id` plus `turn_indexes` or `metadata_fields` | [test_i4_evidence_required.py](file:///d:/Evolve/Development/yubi-challenge/tests/invariants/test_i4_evidence_required.py) |
-| `I5` Idempotent | Auditing the same input twice stores one active result; outage `NEEDS_REVIEW` is retryable with history kept | [test_i5_idempotent.py](file:///d:/Evolve/Development/yubi-challenge/tests/invariants/test_i5_idempotent.py) |
-| `I6` Conservation | `calls received = pass + violation + needs_review + rejected` | [test_i6_conservation.py](file:///d:/Evolve/Development/yubi-challenge/tests/invariants/test_i6_conservation.py) |
-| `I7` Order independent | Shuffling the input batch does not change any verdict | [test_i7_order_independent.py](file:///d:/Evolve/Development/yubi-challenge/tests/invariants/test_i7_order_independent.py), [test_checks_properties.py](file:///d:/Evolve/Development/yubi-challenge/tests/invariants/test_checks_properties.py) |
-| `I8` Untrusted transcript | Delimited JSON with escaped look-alikes; transcript never changes instructions | [test_i8_untrusted_transcript.py](file:///d:/Evolve/Development/yubi-challenge/tests/invariants/test_i8_untrusted_transcript.py), [test_prompt_injection.py](file:///d:/Evolve/Development/yubi-challenge/tests/adversarial/test_prompt_injection.py) |
-| Crash-resume & tamper | Mid-batch kill resumes without duplicates/loss; hash-chain detects edits & deletions | [test_crash_resume_and_tamper.py](file:///d:/Evolve/Development/yubi-challenge/tests/invariants/test_crash_resume_and_tamper.py) |
-| Metamorphic | Name, matching-amount, allowed-hour date, and small-talk changes preserve code verdicts | [test_metamorphic.py](file:///d:/Evolve/Development/yubi-challenge/tests/invariants/test_metamorphic.py) |
+| `I1` Fail closed | `PASS` only when all enabled rules run and succeed; errors/timeouts/missing key give `NEEDS_REVIEW` | [test_i1_fail_closed.py](tests/invariants/test_i1_fail_closed.py), [test_aggregate_properties.py](tests/invariants/test_aggregate_properties.py) |
+| `I2` Code dominance | LLM cannot remove or downgrade a violation found by code | [test_i2_code_dominance.py](tests/invariants/test_i2_code_dominance.py), [test_aggregate_properties.py](tests/invariants/test_aggregate_properties.py) |
+| `I3` Severity order | `VIOLATION > NEEDS_REVIEW > PASS`; call verdict is the maximum over rule results | [test_i3_severity_order.py](tests/invariants/test_i3_severity_order.py), [test_aggregate_properties.py](tests/invariants/test_aggregate_properties.py) |
+| `I4` Evidence cited | Every `VIOLATION` cites `rule_id` plus `turn_indexes` or `metadata_fields` | [test_i4_evidence_required.py](tests/invariants/test_i4_evidence_required.py) |
+| `I5` Idempotent | Auditing the same input twice stores one active result; outage `NEEDS_REVIEW` is retryable with history kept | [test_i5_idempotent.py](tests/invariants/test_i5_idempotent.py) |
+| `I6` Conservation | `calls received = pass + violation + needs_review + rejected` | [test_i6_conservation.py](tests/invariants/test_i6_conservation.py) |
+| `I7` Order independent | Shuffling the input batch does not change any verdict | [test_i7_order_independent.py](tests/invariants/test_i7_order_independent.py), [test_checks_properties.py](tests/invariants/test_checks_properties.py) |
+| `I8` Untrusted transcript | Delimited JSON with escaped look-alikes; transcript never changes instructions | [test_i8_untrusted_transcript.py](tests/invariants/test_i8_untrusted_transcript.py), [test_prompt_injection.py](tests/adversarial/test_prompt_injection.py) |
+| Crash-resume & tamper | Mid-batch kill resumes without duplicates/loss; hash-chain detects edits & deletions | [test_crash_resume_and_tamper.py](tests/invariants/test_crash_resume_and_tamper.py) |
+| Metamorphic & adversarial | Name, matching-amount, allowed-hour date, and small-talk changes preserve code verdicts; Unicode/R02 regressions guarded | [test_metamorphic.py](tests/invariants/test_metamorphic.py), [test_security_regressions.py](tests/adversarial/test_security_regressions.py) |
 
 ## Limitations
 
