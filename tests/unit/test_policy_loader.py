@@ -36,7 +36,7 @@ def test_load_default_recovery_in_policy() -> None:
     assert r02.basis == "internal"
     assert isinstance(r02.parameters, AttemptFrequencyParams)
     assert r02.parameters.max_attempts_per_day == 3
-    assert r02.parameters.max_attempts_per_7_days == 10
+    assert r02.parameters.max_attempts_per_7_days == 7
 
     r03 = policy.get_rule("R03")
     assert r03.type == "code"
@@ -58,6 +58,10 @@ def test_load_default_recovery_in_policy() -> None:
     assert r12.type == "llm"
     assert r12.conditional is True
     assert r12.basis == "internal"
+
+    r11 = policy.get_rule("R11")
+    assert r11.conditional is False
+    assert "only when debt is discussed directly with the borrower" in r11.description.lower()
 
 
 def test_policy_content_hash_is_deterministic_and_sensitive() -> None:

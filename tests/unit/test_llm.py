@@ -21,9 +21,11 @@ from voice_guard.llm import (
     GroqClient,
     InMemoryLLMCache,
     LLMCompletion,
+    LLMDailyBudgetError,
     LLMJudgeResponse,
     LLMRuleEvaluation,
     build_groq_json_schema,
+    build_judge_messages,
     compute_cache_key,
     evaluate_with_llm,
 )
@@ -126,6 +128,58 @@ def test_groq_json_schema_meets_strict_mode_constraints() -> None:
     item = root["properties"]["results"]["items"]
     assert item["additionalProperties"] is False
     assert set(item["required"]) == set(item["properties"].keys())
+
+
+async def test_budget_limiter_waits_for_minute_window_reset() -> None:
+    clock = FakeClock()
+    limiter = BudgetLimiter(
+        BudgetConfig(rpm=1, tpm=10_000, rpd=10, tpd=100_000),
+        clock=clock,
+    )
+
+    await limiter.acquire(100)
+    await limiter.acquire(100)
+
+    assert clock.sleep_calls == [60.0]
+
+
+async def test_groq_daily_429_is_reported_as_daily_budget_exhaustion() -> None:
+    async def daily_limit_handler(request: httpx.Request) -> httpx.Response:
+        _ = request
+        return httpx.Response(
+            429,
+            json={
+                "error": {
+                    "code": "rate_limit_exceeded",
+                    "message": "Daily token limit reached.",
+                }
+            },
+        )
+
+    transport = httpx.MockTransport(daily_limit_handler)
+    http_client = httpx.AsyncClient(transport=transport)
+    groq = GroqClient(
+        api_key="test-key",
+        max_retries=1,
+        http_client=http_client,
+    )
+    try:
+        with pytest.raises(LLMDailyBudgetError):
+            await groq.complete(
+                [{"role": "user", "content": "test"}],
+                json_schema=build_groq_json_schema(),
+            )
+    finally:
+        await http_client.aclose()
+
+
+def test_r11_prompt_limits_grievance_disclosure_to_debt_discussion() -> None:
+    policy = _policy()
+    r11 = policy.get_rule("R11")
+
+    assert not r11.conditional
+    messages = build_judge_messages(_sample_call(), (r11,))
+    assert "only when debt is discussed directly with the borrower" in messages[1]["content"]
 
 
 async def test_single_request_covers_all_rules_and_caches() -> None:
@@ -432,3 +486,65 @@ async def test_budget_exhausted_gives_needs_review_never_pass() -> None:
         call, rules, policy_version=policy.version, input_hash="b2", client=client
     )
     assert all(r.verdict == Verdict.NEEDS_REVIEW for r in out2.rule_results)
+
+
+async def test_groq_client_parses_retry_after_from_error_message() -> None:
+    policy = _policy()
+    rules = _llm_rules(policy)
+    call = _sample_call()
+    valid_json = _all_rules_response(rules).model_dump_json()
+
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        _ = request
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(
+                429,
+                json={
+                    "error": {
+                        "code": "rate_limit_exceeded",
+                        "message": "Limit 8000, Used 7900. Please try again in 4.5s.",
+                    }
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "model": "openai/gpt-oss-20b",
+                "choices": [{"message": {"content": valid_json}}],
+                "usage": {"total_tokens": 210},
+            },
+        )
+
+    clock = FakeClock()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = GroqClient(
+            api_key="gsk_test",
+            max_retries=2,
+            clock=clock,
+            http_client=http,
+        )
+        outcome = await evaluate_with_llm(
+            call, rules, policy_version=policy.version, input_hash="h-msg-retry", client=client
+        )
+
+    assert attempts == 2
+    assert clock.sleep_calls == [4.75]
+    assert all(r.verdict == Verdict.PASS for r in outcome.rule_results)
+
+
+async def test_budget_limiter_waits_across_multiple_minute_resets() -> None:
+    clock = FakeClock()
+    limiter = BudgetLimiter(
+        BudgetConfig(rpm=1, tpm=10_000, rpd=10, tpd=100_000, max_wait_seconds=600.0),
+        clock=clock,
+    )
+
+    await limiter.acquire(100)
+    await limiter.acquire(100)
+    await limiter.acquire(100)
+
+    assert clock.sleep_calls == [60.0, 60.0]

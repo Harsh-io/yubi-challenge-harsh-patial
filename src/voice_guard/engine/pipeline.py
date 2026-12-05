@@ -160,7 +160,12 @@ class AuditEngine:
                     selected.append(rule)
         return tuple(selected)
 
-    async def _process_work(self, work: _PendingWork) -> AuditResult:
+    async def _process_work(
+        self,
+        work: _PendingWork,
+        *,
+        defer_llm_for_daily_budget: bool = False,
+    ) -> tuple[AuditResult, bool]:
         started_monotonic = self._clock.now()
         try:
             llm_rules = self._select_llm_rules(work.code_results)
@@ -170,6 +175,7 @@ class AuditEngine:
             tokens_used = 0
             llm_retryable = False
             llm_covered: set[str] = set()
+            daily_budget_exhausted = False
 
             if llm_rules:
                 if self._config.skip_llm_on_code_violation and has_code_violation:
@@ -187,6 +193,22 @@ class AuditEngine:
                         for rule in llm_rules
                     )
                     llm_covered = {rule.id for rule in llm_rules}
+                elif defer_llm_for_daily_budget:
+                    llm_results = tuple(
+                        RuleResult(
+                            rule_id=rule.id,
+                            verdict=Verdict.NEEDS_REVIEW,
+                            severity=rule.severity,
+                            evidence=(),
+                            source="llm",
+                            reason=(
+                                "Daily Groq budget exhausted; safe to retry after the quota resets."
+                            ),
+                        )
+                        for rule in llm_rules
+                    )
+                    llm_retryable = True
+                    llm_covered = {rule.id for rule in llm_rules}
                 else:
                     outcome = await evaluate_with_llm(
                         work.call,
@@ -200,6 +222,7 @@ class AuditEngine:
                     llm_results = outcome.rule_results
                     tokens_used = outcome.tokens_used
                     llm_retryable = outcome.is_retryable
+                    daily_budget_exhausted = outcome.daily_budget_exhausted
                     llm_covered = {rule.id for rule in llm_rules}
 
             merged_results = _merge_code_and_llm_results(
@@ -226,7 +249,7 @@ class AuditEngine:
                 is_retryable=is_retryable,
                 recorded_at=self._clock.utc_now(),
             )
-            return stored.result
+            return stored.result, daily_budget_exhausted
         except Exception as exc:
             logger.exception(
                 "Worker error auditing call_id=%s",
@@ -261,7 +284,7 @@ class AuditEngine:
                 is_retryable=True,
                 recorded_at=self._clock.utc_now(),
             )
-            return fallback
+            return fallback, False
 
     def _parse_item(
         self,
@@ -387,6 +410,7 @@ class AuditEngine:
             queue: asyncio.PriorityQueue[_QueueItem] = asyncio.PriorityQueue(
                 maxsize=self._config.queue_maxsize
             )
+            daily_budget_exhausted = asyncio.Event()
 
             async def _producer() -> None:
                 seq = 0
@@ -407,8 +431,13 @@ class AuditEngine:
                     try:
                         if item.work is None:
                             return
-                        result = await self._process_work(item.work)
+                        result, hit_daily_budget = await self._process_work(
+                            item.work,
+                            defer_llm_for_daily_budget=daily_budget_exhausted.is_set(),
+                        )
                         completed_by_key[item.work.key] = result
+                        if hit_daily_budget:
+                            daily_budget_exhausted.set()
                     finally:
                         queue.task_done()
 

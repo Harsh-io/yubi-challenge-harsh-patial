@@ -13,6 +13,7 @@ from voice_guard.llm.cache import LLMCache, compute_cache_key
 from voice_guard.llm.client import LLMClient
 from voice_guard.llm.prompt import PROMPT_VERSION, build_judge_messages
 from voice_guard.llm.schemas import (
+    LLMDailyBudgetError,
     LLMError,
     LLMJudgeResponse,
     LLMMissingKeyError,
@@ -32,6 +33,7 @@ class LLMJudgeOutcome:
     tokens_used: int
     cache_hit: bool
     is_retryable: bool = False
+    daily_budget_exhausted: bool = False
 
 
 def _normalize_for_quote_match(text: str) -> str:
@@ -241,6 +243,17 @@ async def evaluate_with_llm(
 
     try:
         completion = await client.complete(messages, json_schema=json_schema)
+    except LLMDailyBudgetError:
+        return LLMJudgeOutcome(
+            rule_results=_all_needs_review(
+                rules,
+                "Daily Groq budget exhausted; safe to retry after the quota resets.",
+            ),
+            tokens_used=0,
+            cache_hit=False,
+            is_retryable=True,
+            daily_budget_exhausted=True,
+        )
     except LLMMissingKeyError:
         return LLMJudgeOutcome(
             rule_results=_all_needs_review(rules, "GROQ_API_KEY missing; fail-closed review."),

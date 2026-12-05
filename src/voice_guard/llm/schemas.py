@@ -49,6 +49,10 @@ class LLMBudgetError(LLMError):
     """Raised when RPM/TPM/RPD/TPD budget is exhausted."""
 
 
+class LLMDailyBudgetError(LLMBudgetError):
+    """Raised when the daily request or token budget is exhausted."""
+
+
 class LLMCircuitOpenError(LLMError):
     """Raised when the LLM circuit breaker is open."""
 

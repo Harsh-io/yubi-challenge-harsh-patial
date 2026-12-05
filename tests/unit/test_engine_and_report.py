@@ -14,7 +14,7 @@ import pytest
 from voice_guard.cli import main
 from voice_guard.domain import AccountFacts, CallRecord, Turn, Verdict
 from voice_guard.engine import AuditEngine, EngineConfig, compute_risk_score
-from voice_guard.llm import FakeLLMClient, LLMCompletion
+from voice_guard.llm import BudgetConfig, BudgetLimiter, FakeLLMClient, LLMCompletion
 from voice_guard.policy import DEFAULT_POLICY_PATH, load_policy
 from voice_guard.storage import SQLiteAuditStorage, build_report, format_report_markdown
 
@@ -120,6 +120,72 @@ async def test_skip_llm_on_code_violation_option(tmp_path: Path) -> None:
         storage.close()
 
 
+async def test_daily_llm_budget_defers_remaining_calls_and_resumes_completed_work(
+    tmp_path: Path,
+) -> None:
+    policy = load_policy(DEFAULT_POLICY_PATH)
+    storage = SQLiteAuditStorage(tmp_path / "daily-budget.db")
+    calls = [_call(f"daily-{suffix}") for suffix in ("a", "b", "c")]
+
+    def passing_handler(
+        messages: Sequence[dict[str, str]],
+        json_schema: dict[str, Any],
+    ) -> LLMCompletion:
+        _ = json_schema
+        rule_ids = re.findall(r'"rule_id":\s*"(R\d+)"', messages[1]["content"])
+        items = [
+            {
+                "rule_id": rule_id,
+                "verdict": "not_applicable" if rule_id == "R12" else "pass",
+                "turn_indexes": [] if rule_id == "R12" else [0],
+                "quoted_evidence": "",
+                "reason": "Evaluated.",
+            }
+            for rule_id in rule_ids
+        ]
+        return LLMCompletion(
+            raw_text=json.dumps({"results": items}),
+            tokens_used=100,
+            model="fake",
+        )
+
+    try:
+        limited_client = FakeLLMClient(
+            handler=passing_handler,
+            budget_limiter=BudgetLimiter(
+                BudgetConfig(rpm=100, tpm=100_000, rpd=1, tpd=100_000, max_wait_seconds=0)
+            ),
+        )
+        engine = AuditEngine(
+            policy=policy,
+            storage=storage,
+            llm_client=limited_client,
+            config=EngineConfig(workers=1),
+        )
+        first_run = await engine.audit_batch(calls, batch_id="daily-budget")
+        first_by_id = {result.call_id: result for result in first_run.results}
+        assert first_run.passed == 1
+        assert first_run.needs_review == 2
+        assert len(limited_client.requests) == 2
+        assert any(
+            "Daily Groq budget exhausted" in rule.reason
+            for rule in first_by_id["daily-c"].rule_results
+        )
+
+        resumed_client = FakeLLMClient(handler=passing_handler)
+        resumed_engine = AuditEngine(
+            policy=policy,
+            storage=storage,
+            llm_client=resumed_client,
+            config=EngineConfig(workers=1),
+        )
+        resumed = await resumed_engine.audit_batch(calls, batch_id="daily-budget")
+        assert resumed.passed == 3
+        assert len(resumed_client.requests) == 2
+    finally:
+        storage.close()
+
+
 async def test_report_generation_json_and_markdown(tmp_path: Path) -> None:
     policy = load_policy(DEFAULT_POLICY_PATH)
     storage = SQLiteAuditStorage(tmp_path / "report.db")
@@ -194,6 +260,7 @@ def test_cli_audit_report_verify_end_to_end(
     policy_path = Path(__file__).resolve().parents[2] / "policies" / "recovery_in.yaml"
     calls_path = tmp_path / "calls.jsonl"
     db_path = tmp_path / "cli.db"
+    audit_out_path = tmp_path / "audit-results.jsonl"
 
     c1 = _call("cli-1")
     c2 = _call("cli-2", dnc=True)
@@ -202,13 +269,37 @@ def test_cli_audit_report_verify_end_to_end(
         encoding="utf-8",
     )
 
-    rc_audit = main(["audit", str(calls_path), "--policy", str(policy_path), "--db", str(db_path)])
+    rc_audit = main(
+        [
+            "audit",
+            str(calls_path),
+            "--policy",
+            str(policy_path),
+            "--db",
+            str(db_path),
+            "--out",
+            str(audit_out_path),
+        ]
+    )
     assert rc_audit == 0
     audit_out = json.loads(capsys.readouterr().out)
     assert audit_out["received"] == 3
     assert audit_out["violation"] == 1
     assert audit_out["needs_review"] == 1
     assert audit_out["rejected"] == 1
+    audit_rows = [
+        json.loads(line)
+        for line in audit_out_path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(audit_rows) == 3
+    assert [row["call_id"] for row in audit_rows] == ["cli-1", "cli-2", None]
+    assert audit_rows[2] == {
+        "call_id": None,
+        "verdict": "REJECTED",
+        "rule_results": [],
+    }
+    assert set(audit_rows[0]) == {"call_id", "verdict", "rule_results"}
+    assert set(audit_rows[0]["rule_results"][0]) == {"rule_id", "verdict"}
 
     rc_rep_json = main(["report", "--db", str(db_path), "--format", "json"])
     assert rc_rep_json == 0

@@ -2,6 +2,7 @@
 
 import logging
 import random
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -13,6 +14,7 @@ from voice_guard.llm.clock import Clock, SystemClock
 from voice_guard.llm.limiter import BudgetConfig, BudgetLimiter, CircuitBreaker
 from voice_guard.llm.schemas import (
     LLMCompletion,
+    LLMDailyBudgetError,
     LLMMissingKeyError,
     LLMRateLimitError,
     LLMResponseError,
@@ -40,6 +42,28 @@ class LLMClient(Protocol):
         ...
 
 
+_RETRY_IN_RE = re.compile(
+    r"try\s+again\s+in\s+"
+    r"(?:(?P<minutes>\d+(?:\.\d+)?)m(?:\s*(?P<min_secs>\d+(?:\.\d+)?)s)?"
+    r"|(?P<ms>\d+(?:\.\d+)?)ms"
+    r"|(?P<secs>\d+(?:\.\d+)?)s)\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_error_details(response: httpx.Response) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    error = body.get("error")
+    if isinstance(error, dict):
+        return " ".join(str(error.get(key, "")) for key in ("code", "type", "message"))
+    return str(error or "")
+
+
 class GroqClient:
     """Async Groq OpenAI-compatible chat completions client with safety controls."""
 
@@ -51,7 +75,7 @@ class GroqClient:
         base_url: str = "https://api.groq.com/openai/v1",
         timeout_seconds: float = 15.0,
         max_retries: int = 2,
-        max_retry_after_seconds: float = 10.0,
+        max_retry_after_seconds: float = 65.0,
         clock: Clock | None = None,
         budget_limiter: BudgetLimiter | None = None,
         circuit_breaker: CircuitBreaker | None = None,
@@ -94,17 +118,42 @@ class GroqClient:
 
     def _parse_retry_after(self, response: httpx.Response, attempt: int) -> float | None:
         raw = response.headers.get("retry-after")
-        if raw is None:
-            return self._backoff_seconds(attempt)
-        try:
-            delay = float(raw.strip())
-        except ValueError:
-            return self._backoff_seconds(attempt)
-        if delay < 0:
-            return 0.0
-        if delay > self._max_retry_after_seconds:
-            return None
-        return delay
+        if raw is not None:
+            try:
+                delay = float(raw.strip())
+            except ValueError:
+                delay = self._backoff_seconds(attempt)
+            if delay < 0:
+                return 0.0
+            if delay > self._max_retry_after_seconds:
+                return None
+            return delay
+
+        details = _extract_error_details(response)
+        match = _RETRY_IN_RE.search(details)
+        if match is not None:
+            if match.group("minutes") is not None:
+                parsed_delay = float(match.group("minutes")) * 60.0 + float(
+                    match.group("min_secs") or 0.0
+                )
+            elif match.group("ms") is not None:
+                parsed_delay = float(match.group("ms")) / 1000.0
+            else:
+                parsed_delay = float(match.group("secs"))
+            buffered = max(0.0, parsed_delay) + 0.25
+            if buffered > self._max_retry_after_seconds:
+                return None
+            return buffered
+
+        return self._backoff_seconds(attempt)
+
+    @staticmethod
+    def _is_daily_quota_response(response: httpx.Response) -> bool:
+        details = _extract_error_details(response)
+        if not details:
+            return False
+        daily_quota_pattern = r"\b(daily|per.day|rpd|tpd|tokens per day|requests per day)\b"
+        return re.search(daily_quota_pattern, details, re.I) is not None
 
     async def complete(
         self,
@@ -172,6 +221,10 @@ class GroqClient:
                     ) from exc
 
                 if response.status_code == 429:
+                    if self._is_daily_quota_response(response):
+                        raise LLMDailyBudgetError(
+                            "Groq daily request or token limit exhausted."
+                        )
                     retry_delay = self._parse_retry_after(response, attempt)
                     if retry_delay is not None and attempt < self._max_retries:
                         await self._clock.sleep(retry_delay)

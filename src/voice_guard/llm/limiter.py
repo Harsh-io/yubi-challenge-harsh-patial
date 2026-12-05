@@ -7,7 +7,11 @@ from dataclasses import dataclass
 from pydantic import BaseModel, ConfigDict, Field
 
 from voice_guard.llm.clock import Clock, SystemClock
-from voice_guard.llm.schemas import LLMBudgetError, LLMCircuitOpenError
+from voice_guard.llm.schemas import (
+    LLMBudgetError,
+    LLMCircuitOpenError,
+    LLMDailyBudgetError,
+)
 
 
 class BudgetConfig(BaseModel):
@@ -19,7 +23,7 @@ class BudgetConfig(BaseModel):
     tpm: int = Field(default=8_000, ge=1)
     rpd: int = Field(default=1_000, ge=1)
     tpd: int = Field(default=200_000, ge=1)
-    max_wait_seconds: float = Field(default=5.0, ge=0.0)
+    max_wait_seconds: float = Field(default=65.0, ge=0.0)
 
 
 @dataclass(slots=True)
@@ -63,7 +67,9 @@ class BudgetLimiter:
                 day_reqs = len(self._day_window)
                 day_toks = sum(entry.tokens for entry in self._day_window)
                 if day_reqs + 1 > self._config.rpd or day_toks + tokens > self._config.tpd:
-                    raise LLMBudgetError("Daily LLM request or token budget (RPD/TPD) exhausted.")
+                    raise LLMDailyBudgetError(
+                        "Daily LLM request or token budget (RPD/TPD) exhausted."
+                    )
 
                 min_reqs = len(self._minute_window)
                 min_toks = sum(entry.tokens for entry in self._minute_window)

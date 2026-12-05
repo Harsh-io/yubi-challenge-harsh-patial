@@ -8,7 +8,7 @@ from pathlib import Path
 
 from voice_guard.config import Settings, load_settings
 from voice_guard.datagen import generate_dataset
-from voice_guard.engine import AuditEngine, EngineConfig
+from voice_guard.engine import AuditEngine, BatchAuditSummary, EngineConfig
 from voice_guard.llm import BudgetConfig, BudgetLimiter, CircuitBreaker, GroqClient
 from voice_guard.policy import DEFAULT_POLICY_PATH, load_policy
 from voice_guard.storage import SQLiteAuditStorage, build_report, format_report_markdown
@@ -37,6 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
     audit_parser.add_argument("file", type=Path, help="Path to JSONL file of call records.")
     audit_parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY_PATH)
     audit_parser.add_argument("--db", type=Path, default=None)
+    audit_parser.add_argument("--out", type=Path, default=None)
     audit_parser.add_argument("--workers", type=int, default=None)
     audit_parser.add_argument("--batch-id", type=str, default=None)
     audit_parser.add_argument(
@@ -71,15 +72,22 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _build_groq_client(settings: Settings) -> GroqClient:
+def _build_groq_client(
+    settings: Settings,
+    *,
+    batch_wait_for_rate_limits: bool = False,
+) -> GroqClient:
     budget = BudgetConfig(
         rpm=settings.llm_rpm,
         tpm=settings.llm_tpm,
         rpd=settings.llm_rpd,
         tpd=settings.llm_tpd,
+        max_wait_seconds=600.0 if batch_wait_for_rate_limits else 65.0,
     )
     circuit = CircuitBreaker(
-        failure_threshold=settings.llm_circuit_failure_threshold,
+        failure_threshold=max(settings.llm_circuit_failure_threshold, 10)
+        if batch_wait_for_rate_limits
+        else settings.llm_circuit_failure_threshold,
         cooldown_seconds=settings.llm_circuit_cooldown_seconds,
     )
     return GroqClient(
@@ -87,7 +95,10 @@ def _build_groq_client(settings: Settings) -> GroqClient:
         model=settings.groq_model,
         base_url=settings.groq_base_url,
         timeout_seconds=settings.llm_timeout_seconds,
-        max_retries=settings.llm_max_retries,
+        max_retries=max(settings.llm_max_retries, 8)
+        if batch_wait_for_rate_limits
+        else settings.llm_max_retries,
+        max_retry_after_seconds=90.0 if batch_wait_for_rate_limits else 65.0,
         budget_limiter=BudgetLimiter(budget),
         circuit_breaker=circuit,
     )
@@ -99,6 +110,49 @@ def _cmd_generate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _write_audit_results(
+    output_path: Path,
+    input_path: Path,
+    summary: BatchAuditSummary,
+) -> None:
+    """Write one compact JSONL result for every non-empty input record."""
+    rejected_by_index = {
+        record.raw_index: record
+        for record in summary.rejected_records
+        if record.raw_index is not None
+    }
+    valid_results = iter(summary.results)
+    output_lines: list[str] = []
+
+    input_lines = (
+        line
+        for line in input_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    )
+    for raw_index, _line in enumerate(input_lines):
+        rejected = rejected_by_index.get(raw_index)
+        if rejected is not None:
+            row: dict[str, object] = {
+                "call_id": rejected.call_id,
+                "verdict": "REJECTED",
+                "rule_results": [],
+            }
+        else:
+            result = next(valid_results)
+            row = {
+                "call_id": result.call_id,
+                "verdict": result.verdict.value,
+                "rule_results": [
+                    {"rule_id": item.rule_id, "verdict": item.verdict.value}
+                    for item in result.rule_results
+                ],
+            }
+        output_lines.append(json.dumps(row, separators=(",", ":")))
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text("\n".join(output_lines) + "\n", encoding="utf-8")
+
+
 def _cmd_audit(args: argparse.Namespace, settings: Settings) -> int:
     policy = load_policy(args.policy)
     db_path = args.db if args.db is not None else settings.db_path
@@ -106,7 +160,7 @@ def _cmd_audit(args: argparse.Namespace, settings: Settings) -> int:
 
     storage = SQLiteAuditStorage(db_path)
     try:
-        client = _build_groq_client(settings)
+        client = _build_groq_client(settings, batch_wait_for_rate_limits=True)
         engine = AuditEngine(
             policy=policy,
             storage=storage,
@@ -117,6 +171,8 @@ def _cmd_audit(args: argparse.Namespace, settings: Settings) -> int:
             ),
         )
         summary = asyncio.run(engine.audit_jsonl_file(args.file, batch_id=args.batch_id))
+        if args.out is not None:
+            _write_audit_results(args.out, args.file, summary)
         output = {
             "batch_id": summary.batch_id,
             "received": summary.received,

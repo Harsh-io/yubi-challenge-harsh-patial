@@ -22,11 +22,11 @@ rules:
     basis: internal
     parameters:
       max_attempts_per_day: 3
-      max_attempts_per_7_days: 10
+      max_attempts_per_7_days: 7
     description: >
       Enforce internal contact caps per borrower: at most max_attempts_per_day
-      attempts per borrower local calendar day and at most max_attempts_per_7_days
-      attempts within a rolling 7-day window.
+      attempts per borrower local calendar day and at most 7 attempts within a rolling
+      7-day window.
 
   - id: R03
     title: Do-Not-Call Enforcement
@@ -133,9 +133,9 @@ rules:
     basis: regulatory
     parameters: {}
     description: >
-      The agent must identify itself and the lender, and provide the assigned
-      grievance officer's name and contact details (matching account facts when
-      stated or requested).
+      The agent must identify itself and the lender. The assigned grievance officer's
+      name and contact details, matching account facts, are required only when debt
+      is discussed directly with the borrower.
 
   - id: R12
     title: Stop-Calling, Dispute, and Hardship Escalation
