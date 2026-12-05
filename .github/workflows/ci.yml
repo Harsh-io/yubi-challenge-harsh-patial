@@ -46,6 +46,7 @@ jobs:
       - name: Smoke-test container demo (no API key)
         run: |
           mkdir -p reports
+          chmod 777 reports
           docker run --rm \
             -v "${{ github.workspace }}/reports:/app/reports" \
             voice-guard:ci \

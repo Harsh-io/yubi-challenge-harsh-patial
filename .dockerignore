@@ -12,5 +12,10 @@ htmlcov
 *.db
 *.sqlite
 *.sqlite3
-data
+data/*
+!data/sample
+!data/sample/**
+!data/adversarial
+!data/adversarial/**
+reports
 out
