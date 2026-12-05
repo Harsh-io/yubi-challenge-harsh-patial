@@ -65,47 +65,50 @@ class LLMResponseError(LLMError):
     """Raised when upstream returns an error status or malformed response."""
 
 
+_GROQ_JSON_SCHEMA: dict[str, Any] = {
+    "name": "voice_guard_audit",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "properties": {
+            "results": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "rule_id": {"type": "string"},
+                        "verdict": {
+                            "type": "string",
+                            "enum": ["pass", "violation", "unsure", "not_applicable"],
+                        },
+                        "turn_indexes": {
+                            "type": "array",
+                            "items": {"type": "integer"},
+                        },
+                        "quoted_evidence": {"type": "string"},
+                        "reason": {"type": "string"},
+                    },
+                    "required": [
+                        "rule_id",
+                        "verdict",
+                        "turn_indexes",
+                        "quoted_evidence",
+                        "reason",
+                    ],
+                    "additionalProperties": False,
+                },
+            }
+        },
+        "required": ["results"],
+        "additionalProperties": False,
+    },
+}
+
+
 def build_groq_json_schema() -> dict[str, Any]:
     """Return a Groq strict-mode compliant JSON schema for LLMJudgeResponse.
 
     Groq strict json_schema mode requires `additionalProperties: false` on every
     object and all properties listed in `required`.
     """
-    return {
-        "name": "voice_guard_audit",
-        "strict": True,
-        "schema": {
-            "type": "object",
-            "properties": {
-                "results": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "rule_id": {"type": "string"},
-                            "verdict": {
-                                "type": "string",
-                                "enum": ["pass", "violation", "unsure", "not_applicable"],
-                            },
-                            "turn_indexes": {
-                                "type": "array",
-                                "items": {"type": "integer"},
-                            },
-                            "quoted_evidence": {"type": "string"},
-                            "reason": {"type": "string"},
-                        },
-                        "required": [
-                            "rule_id",
-                            "verdict",
-                            "turn_indexes",
-                            "quoted_evidence",
-                            "reason",
-                        ],
-                        "additionalProperties": False,
-                    },
-                }
-            },
-            "required": ["results"],
-            "additionalProperties": False,
-        },
-    }
+    return _GROQ_JSON_SCHEMA

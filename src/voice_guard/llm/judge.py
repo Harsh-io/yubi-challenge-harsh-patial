@@ -31,6 +31,7 @@ class LLMJudgeOutcome:
     rule_results: tuple[RuleResult, ...]
     tokens_used: int
     cache_hit: bool
+    is_retryable: bool = False
 
 
 def _normalize_for_quote_match(text: str) -> str:
@@ -217,6 +218,7 @@ async def evaluate_with_llm(
             rule_results=_all_needs_review(rules, "LLM client unavailable; fail-closed review."),
             tokens_used=0,
             cache_hit=False,
+            is_retryable=True,
         )
 
     cache_key = compute_cache_key(
@@ -244,6 +246,7 @@ async def evaluate_with_llm(
             rule_results=_all_needs_review(rules, "GROQ_API_KEY missing; fail-closed review."),
             tokens_used=0,
             cache_hit=False,
+            is_retryable=True,
         )
     except LLMError as exc:
         logger.warning(
@@ -255,6 +258,7 @@ async def evaluate_with_llm(
             rule_results=_all_needs_review(rules, f"LLM failure: {mask_sensitive_text(str(exc))}"),
             tokens_used=0,
             cache_hit=False,
+            is_retryable=True,
         )
     except Exception as exc:
         logger.exception(
@@ -268,6 +272,7 @@ async def evaluate_with_llm(
             ),
             tokens_used=0,
             cache_hit=False,
+            is_retryable=True,
         )
 
     try:
@@ -285,6 +290,7 @@ async def evaluate_with_llm(
             ),
             tokens_used=completion.tokens_used,
             cache_hit=False,
+            is_retryable=True,
         )
 
     if cache is not None:

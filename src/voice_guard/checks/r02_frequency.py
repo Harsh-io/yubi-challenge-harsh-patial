@@ -4,7 +4,7 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from voice_guard.checks.base import AttemptRecord, CheckContext
-from voice_guard.domain.models import CallRecord
+from voice_guard.domain.models import CallRecord, compute_call_hash
 from voice_guard.domain.verdict import Evidence, RuleResult, Verdict
 from voice_guard.policy.models import AttemptFrequencyParams, RuleDefinition
 
@@ -21,28 +21,47 @@ def check_r02_attempt_frequency(
         )
 
     raw_attempts = context.attempt_repo.list_attempts(call.borrower_ref)
+    current_hash = compute_call_hash(call)
 
-    # Deduplicate by call_id so preloaded batch history and prior history behave identically.
-    by_call_id: dict[str, AttemptRecord] = {}
+    # Deduplicate by (call_id, started_at, input_hash) so true retries are idempotent
+    # while reused call_ids with distinct timestamps or payloads remain distinct attempts.
+    has_hashed_keys = {
+        (attempt.call_id, attempt.started_at.isoformat())
+        for attempt in raw_attempts
+        if attempt.borrower_ref == call.borrower_ref and attempt.input_hash != ""
+    }
+    has_hashed_keys.add((call.call_id, call.started_at.isoformat()))
+
+    by_key: dict[tuple[str, str, str], AttemptRecord] = {}
     for attempt in raw_attempts:
         if attempt.borrower_ref != call.borrower_ref:
             continue
         if attempt.started_at.tzinfo is None or attempt.started_at.utcoffset() is None:
             raise ValueError(f"Attempt {attempt.call_id!r} has naive started_at datetime.")
-        by_call_id[attempt.call_id] = attempt
+        if (
+            attempt.input_hash == ""
+            and (attempt.call_id, attempt.started_at.isoformat()) in has_hashed_keys
+        ):
+            continue
+        key = (attempt.call_id, attempt.started_at.isoformat(), attempt.input_hash)
+        by_key[key] = attempt
 
-    by_call_id[call.call_id] = AttemptRecord(
+    by_key[(call.call_id, call.started_at.isoformat(), current_hash)] = AttemptRecord(
         call_id=call.call_id,
         borrower_ref=call.borrower_ref,
         started_at=call.started_at,
+        input_hash=current_hash,
     )
 
-    # Count only attempts at or before this call's started_at (deterministic tie-break on call_id).
+    # Count only attempts at or before this call's started_at (deterministic tie-break).
     qualifying = [
         attempt
-        for attempt in by_call_id.values()
+        for attempt in by_key.values()
         if (attempt.started_at < call.started_at)
-        or (attempt.started_at == call.started_at and attempt.call_id <= call.call_id)
+        or (
+            attempt.started_at == call.started_at
+            and (attempt.call_id, attempt.input_hash) <= (call.call_id, current_hash)
+        )
     ]
 
     tz = ZoneInfo(call.borrower_timezone)

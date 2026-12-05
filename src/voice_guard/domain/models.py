@@ -1,5 +1,7 @@
 """Frozen domain models for call transcripts, metadata, and validation."""
 
+import hashlib
+import json
 from collections.abc import Mapping
 from datetime import date, datetime
 from decimal import Decimal
@@ -145,3 +147,15 @@ def parse_call_record(
             raw_index=raw_index,
             reason=str(exc),
         )
+
+
+def compute_call_hash(call: CallRecord) -> str:
+    """Compute a canonical SHA-256 hash of a CallRecord."""
+    if not call.tool_events:
+        return f"sha256:{hashlib.sha256(call.model_dump_json().encode('utf-8')).hexdigest()}"
+    canonical = json.dumps(
+        call.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return f"sha256:{hashlib.sha256(canonical).hexdigest()}"

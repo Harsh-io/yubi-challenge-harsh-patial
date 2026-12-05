@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 
-from voice_guard.domain.models import CallRecord
+from voice_guard.domain.models import CallRecord, compute_call_hash
 from voice_guard.domain.verdict import RuleResult, Verdict
 from voice_guard.policy.models import RuleDefinition
 
@@ -33,6 +33,7 @@ class AttemptRecord:
     call_id: str
     borrower_ref: str
     started_at: datetime
+    input_hash: str = ""
 
 
 class AttemptHistoryRepository(Protocol):
@@ -47,10 +48,11 @@ class InMemoryAttemptRepository:
     """Deterministic in-memory AttemptHistoryRepository for batches and tests."""
 
     def __init__(self, attempts: Iterable[AttemptRecord] = ()) -> None:
-        by_borrower: dict[str, dict[str, AttemptRecord]] = {}
+        by_borrower: dict[str, dict[tuple[str, str, str], AttemptRecord]] = {}
         for attempt in attempts:
             bucket = by_borrower.setdefault(attempt.borrower_ref, {})
-            bucket[attempt.call_id] = attempt
+            key = (attempt.call_id, attempt.started_at.isoformat(), attempt.input_hash)
+            bucket[key] = attempt
         self._by_borrower: dict[str, tuple[AttemptRecord, ...]] = {
             borrower_ref: tuple(bucket.values())
             for borrower_ref, bucket in by_borrower.items()
@@ -70,6 +72,7 @@ class InMemoryAttemptRepository:
                     call_id=call.call_id,
                     borrower_ref=call.borrower_ref,
                     started_at=call.started_at,
+                    input_hash=compute_call_hash(call),
                 )
             )
         return cls(combined)

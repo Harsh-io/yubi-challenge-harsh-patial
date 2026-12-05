@@ -1,5 +1,6 @@
 """R01: Calling window compliance check."""
 
+from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 from voice_guard.checks.base import CheckContext
@@ -32,7 +33,12 @@ def check_r01_calling_window(
 
     tz = ZoneInfo(call.borrower_timezone)
     local_start = call.started_at.astimezone(tz)
-    local_end = call.ended_at.astimezone(tz)
+    max_turn_end_ms = max((turn.end_ms for turn in call.turns), default=0)
+    effective_ended_at = max(
+        call.ended_at,
+        call.started_at + timedelta(milliseconds=max_turn_end_ms),
+    )
+    local_end = effective_ended_at.astimezone(tz)
 
     start_bound = rule.parameters.start_time
     end_bound = rule.parameters.end_time

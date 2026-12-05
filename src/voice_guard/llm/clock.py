@@ -23,10 +23,10 @@ class Clock(Protocol):
 
 
 class SystemClock:
-    """Production clock backed by monotonic time, UTC datetime, and asyncio.sleep."""
+    """Production clock backed by high-resolution monotonic perf_counter and asyncio.sleep."""
 
     def now(self) -> float:
-        return time.monotonic()
+        return time.perf_counter()
 
     def utc_now(self) -> datetime:
         return datetime.now(UTC)

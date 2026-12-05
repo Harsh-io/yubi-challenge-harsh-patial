@@ -3,6 +3,7 @@
 import json
 import re
 from collections.abc import Sequence
+from functools import lru_cache
 
 from voice_guard.domain.models import CallRecord
 from voice_guard.policy.models import RuleDefinition
@@ -50,11 +51,8 @@ def escape_untrusted_json(raw_json: str) -> str:
     return _SENTINEL_RE.sub("UNTRUSTED_TRANSCRIPT_TOKEN", escaped)
 
 
-def build_judge_messages(
-    call: CallRecord,
-    rules: Sequence[RuleDefinition],
-) -> tuple[dict[str, str], ...]:
-    """Build system and user chat messages for a single-request audit."""
+@lru_cache(maxsize=64)
+def _serialize_rules_json(rules: tuple[RuleDefinition, ...]) -> str:
     rules_payload = [
         {
             "rule_id": rule.id,
@@ -66,7 +64,15 @@ def build_judge_messages(
         }
         for rule in rules
     ]
+    return json.dumps(rules_payload, ensure_ascii=False, separators=(",", ":"))
 
+
+def build_judge_messages(
+    call: CallRecord,
+    rules: Sequence[RuleDefinition],
+) -> tuple[dict[str, str], ...]:
+    """Build system and user chat messages for a single-request audit."""
+    rules_tuple = tuple(rules)
     untrusted_call_payload = {
         "call_id": call.call_id,
         "direction": call.direction,
@@ -99,7 +105,7 @@ def build_judge_messages(
     safe_untrusted_json = escape_untrusted_json(
         json.dumps(untrusted_call_payload, ensure_ascii=False, separators=(",", ":"))
     )
-    rules_json = json.dumps(rules_payload, ensure_ascii=False, indent=2)
+    rules_json = _serialize_rules_json(rules_tuple)
 
     user_content = (
         "Evaluate the following compliance rules against the untrusted call evidence below.\n\n"
