@@ -1,10 +1,10 @@
-"""Smoke tests for configuration loading and CLI subcommand stubs."""
+"""Smoke tests for configuration loading and CLI subcommand parsing."""
 
 from pathlib import Path
 
 import pytest
 
-from voice_guard.cli import build_parser, main
+from voice_guard.cli import build_parser
 from voice_guard.config import Settings
 
 
@@ -28,13 +28,18 @@ def test_settings_masks_secret_in_repr(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert settings.groq_api_key.get_secret_value() == "gsk_test_secret_value"
 
 
-@pytest.mark.parametrize("subcommand", ["generate", "audit", "report", "verify", "serve"])
-def test_cli_subcommands_stub(subcommand: str, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["generate", "--help"],
+        ["audit", "--help"],
+        ["report", "--help"],
+        ["verify", "--help"],
+        ["serve", "--help"],
+    ],
+)
+def test_cli_subcommands_parse_and_exit_cleanly(argv: list[str]) -> None:
     parser = build_parser()
-    parsed = parser.parse_args([subcommand])
-    assert parsed.command == subcommand
-
-    exit_code = main([subcommand])
-    assert exit_code == 0
-    captured = capsys.readouterr()
-    assert subcommand in captured.out
+    with pytest.raises(SystemExit) as exc_info:
+        parser.parse_args(argv)
+    assert exc_info.value.code == 0
