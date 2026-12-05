@@ -103,7 +103,7 @@ All runtime, development, and container build layers are pinned for reproducible
 
 ## Configuration
 
-See [.env.example](.env.example) and [policies/recovery_in.yaml](policies/recovery_in.yaml).
+See [config.py](src/voice_guard/config.py) and [policies/recovery_in.yaml](policies/recovery_in.yaml).
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -124,7 +124,7 @@ See [.env.example](.env.example) and [policies/recovery_in.yaml](policies/recove
 
 Automated invariant, property-based, metamorphic, and adversarial suites verify compliance boundaries (`R01`–`R04`), idempotent zero-duplicate storage, crash recovery, tamper detection, and fail-closed gating:
 
-- **Test & Coverage Run:** `uv run pytest --cov=voice_guard --cov-report=term-missing` -> `137 passed in 12.85s` (`93%` statement coverage over `3,267` statements); `uv run ruff check src tests benchmarks` clean; `uv run mypy --strict src tests benchmarks` clean (`79` files).
+- **Test & Coverage Run:** `uv run pytest --cov=voice_guard --cov-report=term-missing` -> `140 passed in 15.82s` (`93%` statement coverage over `3,284` statements); `uv run ruff check src tests benchmarks` clean; `uv run mypy --strict src tests benchmarks` clean (`79` files).
 - **Sample Evaluation ([eval_report.md](reports/eval_report.md)):** With `GROQ_API_KEY` unset (`mode=groq_unconfigured_fail_closed`), `R01`–`R04` achieved `1.000` precision and recall on `dev` (`n=120`) and `heldout` (`n=80`) with `0.0000` overall false-pass rate (`0/68` on `dev`, 95% Wilson CI `[0.0000, 0.0535]`; `0/44` on `heldout`, 95% Wilson CI `[0.0000, 0.0803]`).
 - **Simulated 100k Benchmark ([bench_report.md](reports/bench_report.md)):** `SIMULATED (FakeLLMClient)` completed `100,000` calls in `174.085 s` (`574.43 calls/s`, `p50/p95/p99 = 0.276 / 0.649 / 1.457 ms`, `1064.47 MiB` peak RSS).
 
@@ -146,4 +146,4 @@ Automated invariant, property-based, metamorphic, and adversarial suites verify 
 - **Transcript-only input**: Audits text transcripts and structured metadata, not raw audio waveforms, tone/prosody, or acoustic interruptions.
 - **Simulated benchmark**: `make bench` measures 100,000 calls against `SimulatedBenchLLMClient` (labeled `SIMULATED (FakeLLMClient)`); real Groq throughput depends on upstream tier RPM/TPM/RPD limits and network latency.
 - **Unconfigured LLM mode**: Without `GROQ_API_KEY`, LLM-dependent rules (`R05`–`R12` and uncertain `R04`) fail closed to `NEEDS_REVIEW`, while deterministic code rules (`R01`–`R04`) remain fully active.
-- **Hand-authored adversarial set**: `data/adversarial/` ships empty with a schema README so domain-crafted adversarial transcripts can be added and evaluated separately via `make eval`.
+- **Hand-authored adversarial suite (`data/adversarial/`)**: Contains `34` hand-authored calls (`adversarial_calls.jsonl` / `adversarial_labels.jsonl`); a live Groq run (`reports/adversarial_report.md`) scored `27/34` passed (`1` false pass `ADV-021`, `3` `429` rate-limit `NEEDS_REVIEW`, `3` multi-rule LLM misses).

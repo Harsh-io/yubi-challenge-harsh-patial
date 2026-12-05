@@ -14,10 +14,14 @@ async def test_demo_runs_on_sample_calls_and_fails_closed_without_key(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    sample_dir = Path("data/sample").resolve()
+    policy_path = Path("policies/recovery_in.yaml").resolve()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GROQ_API_KEY", "")
     reports_dir = tmp_path / "reports"
     summary = await run_demo(
-        sample_dir=Path("data/sample"),
+        sample_dir=sample_dir,
+        policy_path=policy_path,
         reports_dir=reports_dir,
         groq_calls=4,
         deadline_seconds=60.0,
