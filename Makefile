@@ -13,12 +13,19 @@ test:
 	uv run pytest
 
 run:
-	uv run voice-guard generate --help
-	uv run voice-guard audit --help
-	uv run voice-guard report --help
+	mkdir -p reports
+	docker build -t voice-guard:latest .
+	docker run --rm \
+		-e GROQ_API_KEY \
+		-e GROQ_MODEL \
+		-e DEMO_GROQ_CALLS \
+		-e DEMO_DEADLINE_SECONDS \
+		-v "$(CURDIR)/reports:/app/reports" \
+		voice-guard:latest \
+		python -m voice_guard.demo
 
 bench:
-	uv run voice-guard verify --help
+	uv run python benchmarks/run_bench.py
 
 eval:
-	uv run voice-guard verify --help
+	uv run python -m voice_guard.eval

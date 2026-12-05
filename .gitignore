@@ -40,4 +40,6 @@ htmlcov/
 *.sqlite3
 data/*
 !data/sample/
+!data/adversarial/
 out/
+reports/
