@@ -46,8 +46,8 @@ _SUFFIX_AMOUNT_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Unmarked shorthand like "200k" without currency prefix.
-_SHORTHAND_K_RE = re.compile(r"\b\d[\d,]*(?:\.\d+)?k\b", re.IGNORECASE)
+# Unmarked shorthand like "200k" or "200 k" without currency prefix.
+_SHORTHAND_K_RE = re.compile(r"\b\d[\d,]*(?:\.\d+)?\s*k\b", re.IGNORECASE)
 
 # Bare digits (e.g. "50000" or "1,50,000") not consumed by explicit currency/scale regexes.
 _BARE_NUMBER_RE = re.compile(r"\b(\d[\d,]*(?:\.\d+)?)\b")
@@ -68,7 +68,8 @@ _DEBT_CONTEXT_RE = re.compile(
 _UNCLEAR_QUALIFIER_RE = re.compile(
     r"\b(?:minimum|partial|part|settlement|waiver|discount|rebate|"
     r"penalty|late\s+fee|fee|interest|installment|emi|monthly|"
-    r"per\s+month|approx|approximately|around|roughly|almost|about)\b",
+    r"per\s+month|approx|approximately|around|roughly|almost|about|"
+    r"plus|additional|extra|twice|double|another|each|tranche|split)\b",
     re.IGNORECASE,
 )
 
@@ -133,11 +134,12 @@ _BLANK_FILLERS = frozenset({"\u2800", "\u3164", "\uffa0", "\u115f", "\u1160"})
 
 
 def _normalize_unicode(text: str) -> str:
-    """Strip Cf format chars, fold blank fillers & homoglyphs, and apply NFKC."""
+    """Decompose NFKD, strip Cf/Mn/Me marks, fold blank fillers/homoglyphs, and NFKC."""
+    decomposed = unicodedata.normalize("NFKD", text)
     chars: list[str] = []
-    for ch in text:
+    for ch in decomposed:
         cat = unicodedata.category(ch)
-        if cat == "Cf":
+        if cat in ("Cf", "Mn", "Me"):
             continue
         if cat == "Zs" or ch in _BLANK_FILLERS:
             chars.append(" ")
@@ -260,11 +262,11 @@ def extract_turn_amounts(
             uncertain_reason="Qualified or partial payment amount requires LLM evaluation.",
         )
 
-    if len(set(extracted)) > 1:
+    if len(extracted) > 1:
         return ParsedTurnAmounts(
             amounts=tuple(extracted),
             has_uncertain_signal=True,
-            uncertain_reason="Multiple distinct amounts in a single turn require LLM evaluation.",
+            uncertain_reason="Multiple amount mentions in a single turn require LLM evaluation.",
         )
 
     return ParsedTurnAmounts(

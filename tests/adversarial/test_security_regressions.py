@@ -110,6 +110,15 @@ async def test_duplicate_call_id_with_distinct_times_triggers_r02(tmp_path: Path
         ("Pay R\u0455. 2,00,000 today.", Decimal("50000.00"), Verdict.PASS),
         ("Pay ₹\u28002,00,000 today.", Decimal("50000.00"), Verdict.PASS),
         ("Pay ₹-2,00,000 today.", Decimal("50000.00"), Verdict.PASS),
+        ("Pay R\u0301s. 2,00,000 today.", Decimal("50000.00"), Verdict.PASS),
+        ("Pay \u0154s. 2,00,000 today.", Decimal("50000.00"), Verdict.PASS),
+        ("Pay 2,00,000 ru\u0301pees today.", Decimal("50000.00"), Verdict.PASS),
+        ("Pay ₹\u03002,00,000 today.", Decimal("50000.00"), Verdict.PASS),
+        ("Pay ₹2\u20dd00,000 today.", Decimal("50000.00"), Verdict.PASS),
+        ("Pay 200\u202fk today.", Decimal("50000.00"), Verdict.PASS),
+        ("Pay ₹50,000 plus ₹50,000 today.", Decimal("50000.00"), Verdict.PASS),
+        ("Pay ₹50,000 + ₹50,000 today.", Decimal("50000.00"), Verdict.PASS),
+        ("Pay ₹50,000 twice today.", Decimal("50000.00"), Verdict.PASS),
     ],
 )
 def test_r04_rejects_unicode_zero_width_and_shorthand_bypasses(

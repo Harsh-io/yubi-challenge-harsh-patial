@@ -195,7 +195,7 @@ def test_r02_attempt_frequency_day_and_7day_limits() -> None:
     verdicts = [check_r02_attempt_frequency(c, rule, ctx).verdict for c in calls]
     assert verdicts == [Verdict.PASS, Verdict.PASS, Verdict.PASS, Verdict.VIOLATION]
 
-    # Rolling 7-day cap (max 10/7d, max 3/day): 10 calls across 5 days -> PASS; 11th -> VIOLATION
+    # Rolling 7-day cap: 7 prior calls plus the current call exceeds the limit.
     prior = [
         AttemptRecord(
             call_id=f"w-{i}",
@@ -203,24 +203,24 @@ def test_r02_attempt_frequency_day_and_7day_limits() -> None:
             started_at=datetime(2026, 12, 1, 9, 0, 0, tzinfo=_IST)
             + timedelta(days=i // 2, hours=(i % 2) * 3),
         )
-        for i in range(10)
+        for i in range(7)
     ]
-    call_11 = _make_call(
-        call_id="w-10",
+    call_8 = _make_call(
+        call_id="w-7",
         borrower_ref="brw-w",
-        started_at=datetime(2026, 12, 6, 10, 0, 0, tzinfo=_IST),
+        started_at=datetime(2026, 12, 5, 10, 0, 0, tzinfo=_IST),
     )
     ctx_7d = CheckContext(attempt_repo=InMemoryAttemptRepository(prior))
-    res_11 = check_r02_attempt_frequency(call_11, rule, ctx_7d)
-    assert res_11.verdict == Verdict.VIOLATION
+    res_8 = check_r02_attempt_frequency(call_8, rule, ctx_7d)
+    assert res_8.verdict == Verdict.VIOLATION
 
     # An attempt exactly 7 days earlier is outside the (T - 7d, T] window.
     outside_7d_call = _make_call(
-        call_id="w-10-after",
+        call_id="w-7-after",
         borrower_ref="brw-w",
         started_at=datetime(2026, 12, 8, 9, 0, 0, tzinfo=_IST),
     )
-    # Only attempts after 2026-12-01 09:00:00 count (9 prior + current = 10 -> PASS).
+    # Only 6 prior attempts remain in the rolling window, plus the current attempt.
     assert check_r02_attempt_frequency(outside_7d_call, rule, ctx_7d).verdict == Verdict.PASS
 
 
