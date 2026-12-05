@@ -4,7 +4,7 @@
 **Candidate Name:** Harsh Patial  
 **Institution & Roll Identifier:** VIT Bhopal University | 23BAI11406  
 **GitHub Repository Link:** https://github.com/Harsh-io/yubi-challenge-harsh-patial  
-**Target Commit Hash:** `253c92e`
+**Target Commit Hash:** `99da95f`
 
 ## 1. Problem Definition
 India loan-recovery agents must obey RBI rules covering calling hours, daily attempts, DNC requests, balances, threats, and PII disclosure. Deterministic checks verify objective rules cheaply, while nuanced coercion needs an LLM judge carrying latency, outage, rate-limit, and prompt-injection risks. Verifiers must fail closed on outages, preserve deterministic dominance, guarantee idempotency, and detect tampering.
